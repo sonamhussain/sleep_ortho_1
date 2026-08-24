@@ -1,0 +1,395 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ma/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Dev uses SQLite (file-based, zero setup). Production should switch
+// provider to "postgresql" and point DATABASE_URL at a real Postgres
+// instance — see PROJECT_CONTEXT.md for the migration steps. SQLite
+// supports neither enums nor native list/Json types, so both are
+// modeled as String here (JSON-encoded for lists) and validated in
+// application code (src/server/types.ts) instead of by the database.
+// Switching to Postgres later lets these become real enum/String[]/Json
+// columns without changing any application code.
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// User roles for RBAC: CUSTOMER | STAFF | ADMIN | MASTER_ADMIN
+// Review status for moderation: PENDING | APPROVED | REJECTED
+// Order status: PENDING | CONFIRMED | SHIPPED | DELIVERED | CANCELLED
+// Payment status: PENDING | COMPLETED | FAILED | REFUNDED
+// (see src/server/types.ts for the canonical TS union types + guards)
+
+// Users table
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  firstName String?
+  lastName  String?
+  phone     String?
+  role      String   @default("CUSTOMER")
+  isActive  Boolean  @default(true)
+
+  // Relations
+  addresses Address[]
+  orders    Order[]
+  reviews   Review[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Address storage for users
+model Address {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  street    String
+  city      String
+  state     String
+  postalCode String
+  country   String
+  isDefault Boolean @default(false)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Products table
+model Product {
+  id                String   @id @default(cuid())
+  slug              String   @unique
+  name              String
+  description       String
+  tagline           String?
+
+  // Product details
+  type              String   // Memory Foam, Hybrid, Latex, etc.
+  firmness          String   // JSON array of firmness options
+  sizes             String   // JSON array of available sizes
+  positions         String   @default("[]") // JSON array of sleep positions
+
+  // Pricing
+  basePrice         Int      // Queen size price in paise (INR)
+  salePrice         Int?
+  compareAtPrice    Int?
+
+  // Images and media
+  images            String   // JSON array of image URLs
+
+  // Features and specs
+  features          String   // JSON array of feature strings
+  materials         String
+  dimensions        String
+  brand             String
+  rating            Float    @default(0)
+  reviewCount       Int      @default(0)
+  
+  // Inventory
+  inventory         Int      @default(0)
+  
+  // Admin flags
+  isFeatured        Boolean  @default(false)
+  isNewArrival      Boolean  @default(false)
+  isMidRange        Boolean  @default(false)
+  isActive          Boolean  @default(true)
+  displayOrder      Int      @default(0) // manual ordering within the Featured rail
+  
+  // Relations
+  reviews           Review[]
+  orderItems        OrderItem[]
+  discountProducts  DiscountProduct[]
+  newArrival        NewArrival?
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdBy         String?  // Admin email who created
+}
+
+// Discounts table
+model Discount {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  
+  // Discount details
+  type              String   // "percentage" or "fixed_amount"
+  value             Int      // Percentage (0-100) or fixed amount in paise
+  
+  // Constraints
+  minOrderValue     Int?     // Minimum order value in paise
+  maxDiscount       Int?     // Max discount amount in paise
+  usageLimit        Int?     // Total uses allowed
+  usageCount        Int      @default(0)
+  perUserLimit      Int      @default(1) // Uses per customer
+  
+  // Date range
+  startDate         DateTime
+  endDate           DateTime
+  isActive          Boolean  @default(true)
+  
+  // Relations
+  products          DiscountProduct[]
+  orders            Order[]
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdBy         String?  // Admin email
+}
+
+// Join table for discount-product relationships
+model DiscountProduct {
+  id                String   @id @default(cuid())
+  discountId        String
+  discount          Discount @relation(fields: [discountId], references: [id], onDelete: Cascade)
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  @@unique([discountId, productId])
+}
+
+// Offers table
+model Offer {
+  id                String   @id @default(cuid())
+  name              String
+  description       String
+
+  // Offer details
+  type              String   // "product_discount", "category_discount", "order_discount"
+  value             Int      // Discount value in paise
+  
+  // Date range
+  startDate         DateTime
+  endDate           DateTime
+  isActive          Boolean  @default(true)
+  displayOrder      Int      @default(0)
+  
+  // Applicable targets (JSON strings of IDs)
+  applicableProducts String?  // Comma-separated product IDs
+  applicableCategories String? // Categories: "mattresses", "accessories"
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdBy         String?  // Admin email
+}
+
+// New Arrivals table
+model NewArrival {
+  id                String   @id @default(cuid())
+  productId         String   @unique
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  // Timeline
+  startDate         DateTime
+  endDate           DateTime
+  displayOrder      Int      @default(0)
+  isActive          Boolean  @default(true)
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  createdBy         String?  // Admin email
+  
+  @@index([productId])
+}
+
+// Advertisements table
+model Advertisement {
+  id                String   @id @default(cuid())
+  
+  // Content
+  title             String
+  subtitle          String?
+  cta               String   // Call-to-action text
+  ctaUrl            String
+  imageUrl          String
+  
+  // Display settings
+  placement         String   // "hero", "homepage", "product_listing", "promotional"
+  displayOrder      Int      @default(0)
+  
+  // Timeline
+  startDate         DateTime
+  endDate           DateTime
+  isActive          Boolean  @default(true)
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdBy         String?  // Admin email
+}
+
+// Reviews table
+model Review {
+  id                String   @id @default(cuid())
+  
+  // Review content
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  userId            String?
+  user              User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  customerName      String
+  customerEmail     String
+  rating            Int      // 1-5
+  reviewText        String
+  images            String   @default("[]") // JSON array of review image URLs
+
+  // Moderation
+  status            String   @default("PENDING")
+  isVerifiedPurchase Boolean   @default(false)
+  
+  // Admin actions
+  approvedAt        DateTime?
+  approvedBy        String?   // Admin email
+  rejectionReason   String?
+  
+  // Timestamps
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  @@index([productId])
+  @@index([status])
+}
+
+// Orders table
+model Order {
+  id                String   @id @default(cuid())
+  
+  // Customer info
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  customerEmail     String
+  customerName      String
+  customerPhone     String?
+  
+  // Order items
+  items             OrderItem[]
+  
+  // Pricing
+  subtotal          Int      // In paise
+  discountCode      String?
+  discount          Discount? @relation(fields: [discountCode], references: [code])
+  discountAmount    Int      @default(0)
+  tax               Int      @default(0)
+  total             Int
+  
+  // Shipping
+  shippingAddress   String   // JSON
+  billingAddress    String   // JSON
+  shippingCost      Int      @default(0)
+  
+  // Payment
+  paymentStatus     String   @default("PENDING")
+  paymentMethod     String?  // "stripe", etc.
+  transactionId     String?  @unique
+
+  // Order status
+  orderStatus       String   @default("PENDING")
+  
+  // Notes
+  notes             String?
+  
+  // Admin tracking
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// Order items table
+model OrderItem {
+  id                String   @id @default(cuid())
+  
+  orderId           String
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  
+  productId         String
+  product           Product  @relation(fields: [productId], references: [id])
+  
+  // Item details
+  quantity          Int
+  pricePerUnit      Int      // Price at time of order in paise
+  size              String?
+  firmness          String?
+  
+  // Total
+  total             Int
+  
+  createdAt         DateTime @default(now())
+  
+  @@index([orderId])
+  @@index([productId])
+}
+
+// Audit Logs table (immutable)
+model AuditLog {
+  id                String   @id @default(cuid())
+  
+  // Action details
+  action            String   // "PRODUCT_CREATED", "PRICE_CHANGED", etc.
+  entityType        String   // "Product", "Discount", "Order", etc.
+  entityId          String?
+  
+  // Admin info
+  adminEmail        String
+  adminRole         String
+  
+  // Changes
+  previousValues    String?  // JSON
+  newValues         String?  // JSON
+  
+  // Request info
+  ipAddress         String?
+  userAgent         String?
+  
+  // Status
+  status            String   @default("SUCCESS") // "SUCCESS", "FAILURE"
+  errorMessage      String?
+  
+  createdAt         DateTime @default(now())
+  
+  @@index([action])
+  @@index([adminEmail])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+// Contact form submissions
+model ContactMessage {
+  id                String   @id @default(cuid())
+  name              String
+  email             String
+  subject           String
+  message           String
+
+  status            String   @default("NEW") // "NEW", "READ", "RESOLVED"
+
+  createdAt         DateTime @default(now())
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+// Hero Images table for carousel
+model HeroImage {
+  id                String   @id @default(cuid())
+  
+  imageUrl          String
+  altText           String
+  displayOrder      Int      @default(0)
+  isActive          Boolean  @default(true)
+  
+  startDate         DateTime?
+  endDate           DateTime?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdBy         String?  // Admin email
+}
